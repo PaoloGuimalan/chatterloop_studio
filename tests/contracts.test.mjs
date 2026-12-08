@@ -105,6 +105,38 @@ test('nonce encryption and signed bodies match existing backend contracts',async
   assert.equal(parts[2],crypto.createHmac('sha256',key).update(parts.slice(0,2).join('.')).digest('base64url'));
   assert.equal(JSON.parse(Buffer.from(parts[1],'base64url')).caption,'Hello 🌊');
 });
+test('Studio sends its acting session and a fresh nonce for community and entity search',async()=>{
+  const token=`x.${Buffer.from(JSON.stringify({userID:'account'})).toString('base64url')}.x`;
+  const headersSeen=[];
+  const {createClient}=load('platform/client',{
+    AbortSignal,
+    localStorage:{getItem:key=>key==='authtoken'?token:'device'},
+    fetch:async (url,options)=>{
+      const headers=options.headers;
+      if(headers['Device-Token']!=='device'||!headers['X-Nonce'])return new Response('',{status:403});
+      assert.equal(headers['x-access-token'],token);
+      headersSeen.push(headers['X-Nonce']);
+      const target=new URL(url);
+      if(target.pathname==='/us/api/realm/communities/club')return Response.json({result:{entity_id:'club',name:'The Club'}});
+      if(target.pathname==='/us/api/realm/communities'){
+        assert.equal(target.searchParams.get('joined'),'true');
+        assert.equal(target.searchParams.get('tagged_entities'),'guide');
+        return target.searchParams.get('page')==='1'?
+          Response.json({results:[{entity_id:'club',name:'The Club',is_member:true}],next:'another page'}):
+          Response.json({results:[{entity_id:'restricted',name:'Restricted',is_member:true,capabilities:{can_submit_posts:false}}],next:null});
+      }
+      assert.equal(target.pathname,'/us/api/entity/search/%40guide/');
+      assert.equal(target.searchParams.get('community_entity_id'),'club');
+      assert.equal(target.searchParams.get('types'),'user,realm,bot');
+      return Response.json({results:[{entity_id:'guide',display_name:'Trail Guide'},{entity_id:'page',display_name:'Trail Page'},{entity_id:'bot',display_name:'Trail Bot'}]});
+    },
+  });
+  const client=createClient({apiBase:'https://api.example/rt',hash:'fixture'}, {token,device:'device'});
+  assert.equal((await client.community('club')).name,'The Club');
+  assert.equal((await client.searchTaggableEntities('@guide','club')).map(row=>row.entity_id).join(','),'guide,page,bot');
+  assert.equal((await client.joinedCommunities(['guide'],new AbortController().signal)).map(row=>row.entity_id).join(','),'club');
+  assert.equal(new Set(headersSeen).size,4);
+});
 test('routing opens and restores Scene projects independently of Moments',()=>{
   const {route}=load('platform/routes');assert.equal(typeof route,'function');
   assert.equal(route('/studio/').kind,'home');assert.equal(route('/studio/moments/new').kind,'new');

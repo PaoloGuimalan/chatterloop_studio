@@ -2,12 +2,13 @@ import {useEffect,useState} from 'react';
 import type {Client} from '../platform/client';
 import type {TaggedEntity} from './model';
 
-export default function SceneTagsField({client,communityId,value,onChange,disabled}: {
+export default function SceneTagsField({client,communityId,value,onChange,disabled,focusSearch=false}: {
   client: Client;
   communityId?: string;
   value: TaggedEntity[];
   onChange: (value: TaggedEntity[]) => void;
   disabled: boolean;
+  focusSearch?: boolean;
 }) {
   const [query,setQuery]=useState('');
   const [matches,setMatches]=useState<TaggedEntity[]>([]);
@@ -18,12 +19,13 @@ export default function SceneTagsField({client,communityId,value,onChange,disabl
     setMessage('');
     const term=query.trim();
     if(!term||term==='@'||disabled)return;
+    setMessage('Searching…');
     const abort=new AbortController();
     const timer=setTimeout(()=>{
       void client.searchTaggableEntities(term,communityId,abort.signal).then(results=>{
         if(abort.signal.aborted)return;
         setMatches(results);
-        if(results.length===0)setMessage('No matching profiles.');
+        setMessage(results.length===0?'No matching profiles.':'');
       }).catch(()=>{
         if(!abort.signal.aborted)setMessage('Could not search for profiles.');
       });
@@ -34,7 +36,7 @@ export default function SceneTagsField({client,communityId,value,onChange,disabl
   return <div className="scene-tags-field">
     <label className="field">
       <span>Tag people, pages or bots</span>
-      <input type="search" value={query} disabled={disabled} onChange={event=>setQuery(event.target.value)} />
+      <input type="search" value={query} placeholder="Search names or handles" autoFocus={focusSearch} disabled={disabled} onChange={event=>setQuery(event.target.value)} />
     </label>
     {value.length>0&&<div className="scene-tag-list" aria-label="Tagged profiles">
       {value.map(entity=><button type="button" key={entity.entity_id} disabled={disabled}

@@ -89,6 +89,14 @@ body{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;li
 .scene-tags-field .field{margin-bottom:8px}
 .scene-tag-list{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .scene-tag-list button{font-size:12px;max-width:100%;overflow-wrap:anywhere}
+.scene-editor-context{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;padding:5px 12px;border-bottom:1px solid var(--border);color:var(--muted);font-size:12px}
+.scene-editor-context p{margin:0;overflow-wrap:anywhere}
+.scene-editor-context strong{color:var(--text)}
+.scene-editor-tags{min-width:0;display:flex;align-items:center;gap:10px}
+.scene-editor-tags ul{display:flex;gap:6px;margin:0;padding:0;min-width:0;overflow-x:auto;list-style:none}
+.scene-editor-tags li{max-width:230px;padding:3px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--border);border-radius:999px;color:var(--text)}
+.scene-editor-tag-button{padding:4px 8px;font-size:12px}
+.scene-editor-context>.scene-tags-field{flex-basis:100%;max-width:460px}
 .text-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:15px}
 .text-tools button{min-width:0;min-height:54px;flex-direction:column;gap:4px;padding:6px 2px;border-radius:10px;font-size:11px;text-transform:capitalize;background:var(--surface)}
 .text-tools button[aria-pressed=true]{background:var(--accent);color:var(--blue-text)}

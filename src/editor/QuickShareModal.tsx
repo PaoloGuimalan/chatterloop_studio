@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import {ArrowUpRight,Clapperboard,ImagePlus,X,Upload,Loader2} from 'lucide-react';
 import {Avatar} from '../App';
-import type {Client,Session} from '../platform/client';
+import type {Client,SceneCommunity,Session} from '../platform/client';
+import type {EntryContext} from '../platform/entry';
 import {AuthenticationError} from '../platform/client';
 import {publishProject} from '../platform/publish';
 import {durationLabel,type PublishingLimit} from '../platform/mediaConfig';
@@ -14,15 +15,34 @@ import {contentLabel,duration,type Project,type PublishForm,type ContentType} fr
 import './quick-share.css';
 import ShareSuccess from './ShareSuccess';
 import SceneTagsField from './SceneTagsField';
+import SceneDestinationField from './SceneDestinationField';
 
-export default function QuickShareModal({session,client,type,limit,communityEntityId,communityName,destination,onClose,onEdit,onShared}:{session:Session;client?:Client;type:ContentType;limit:PublishingLimit;communityEntityId?:string;communityName?:string;destination:string;onClose:()=>void;onEdit:(project:Project)=>void;onShared:(pending:boolean)=>void}){
+export default function QuickShareModal({session,client,type,limit,communityEntityId:initialCommunityId,communityName:initialCommunityName,profileTag,destination,onClose,onEdit,onShared}:{session:Session;client?:Client;type:ContentType;limit:PublishingLimit;communityEntityId?:string;communityName?:string;profileTag?:EntryContext['profileTag'];destination:string;onClose:()=>void;onEdit:(project:Project)=>void;onShared:(pending:boolean)=>void}){
   const [project,setProject]=useState<Project>(),[mediaUrl,setMediaUrl]=useState(''),[thumbnail,setThumbnail]=useState('');
   const [form,setForm]=useState<PublishForm>({caption:'',privacy:'connections',allowReplies:true});
+  const [communityEntityId,setCommunityEntityId]=useState(initialCommunityId),[chosenCommunity,setChosenCommunity]=useState<SceneCommunity>();
+  const communityName=chosenCommunity?.name??(communityEntityId===initialCommunityId?initialCommunityName:undefined);
+  const tagEntityId=type==='scene'?profileTag?.entityId:undefined,tagHandle=profileTag?.handle;
+  const [resolvingTag,setResolvingTag]=useState(!!tagEntityId&&!session.preview),[tagError,setTagError]=useState('');
   const [busy,setBusy]=useState(false),[opening,setOpening]=useState(false),[error,setError]=useState(''),[label,setLabel]=useState(''),[progress,setProgress]=useState(0),[drag,setDrag]=useState(false);
   const [shared,setShared]=useState<{pending:boolean}>();
   const labelType=contentLabel(type),maxDuration=durationLabel(limit.maxSeconds),tooLong=!!project&&duration(project)>limit.maxSeconds,inCommunity=type==='scene'&&!!communityEntityId;
   const input=useRef<HTMLInputElement>(null),panel=useRef<HTMLElement>(null),job=useRef(new PublishRender()),controller=useRef<AbortController>(),run=useRef(0),locked=useRef(false),close=useRef(onClose);
   close.current=onClose;
+  useEffect(()=>{
+    if(!client||!tagEntityId||!tagHandle)return;
+    const abort=new AbortController();
+    const query=`@${tagHandle.replace(/^@/,'')}`;
+    void client.searchTaggableEntities(query,undefined,abort.signal).then(results=>{
+      if(abort.signal.aborted)return;
+      const owner=results.find(entity=>entity.entity_id===tagEntityId);
+      if(!owner){setTagError('This profile could not be tagged.');return;}
+      setForm(previous=>({...previous,tagged:[owner,...(previous.tagged??[]).filter(entity=>entity.entity_id!==tagEntityId)]}));
+    }).catch(()=>{
+      if(!abort.signal.aborted)setTagError('This profile could not be tagged.');
+    }).finally(()=>{if(!abort.signal.aborted)setResolvingTag(false);});
+    return()=>abort.abort();
+  },[client,tagEntityId,tagHandle]);
   useEffect(()=>()=>{run.current++;controller.current?.abort();cancelRender();job.current.clear();},[]);
   useEffect(()=>{const before=document.activeElement as HTMLElement,overflow=document.body.style.overflow;document.body.style.overflow='hidden';panel.current?.querySelector<HTMLButtonElement>('button')?.focus();
     const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!locked.current&&!shared){event.preventDefault();close.current();}if(event.key!=='Tab')return;const controls=[...panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled)')??[]].filter(node=>node.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}};
@@ -44,10 +64,10 @@ export default function QuickShareModal({session,client,type,limit,communityEnti
   }
   function cancel(){run.current++;controller.current?.abort();cancelRender();locked.current=false;setBusy(false);setOpening(false);setLabel('Cancelled');}
   async function share(){
-    if(!project||!client||session.preview||locked.current||tooLong)return;locked.current=true;setBusy(true);setError('');setProgress(0);controller.current=new AbortController();const id=++run.current,signal=controller.current.signal;
+    if(!project||!client||session.preview||locked.current||tooLong||resolvingTag)return;locked.current=true;setBusy(true);setError('');setProgress(0);controller.current=new AbortController();const id=++run.current,signal=controller.current.signal;
     try{const output=await job.current.prepare(project,{edge:1080,limit,handle:session.handle,base:import.meta.env.BASE_URL,signal,onProgress:(p,text)=>{if(id===run.current){setProgress(p*.7);setLabel(text);}}});
       signal.throwIfAborted();setLabel(`Uploading your ${labelType}…`);
-      const result=await publishProject(client,session,project,output,form,signal,p=>{if(id===run.current)setProgress(.7+p*.3);},limit);if(id===run.current&&!signal.aborted)setShared({pending:type==='scene'&&result.result?.approval===0});
+      const result=await publishProject(client,session,{...project,communityEntityId},output,form,signal,p=>{if(id===run.current)setProgress(.7+p*.3);},limit);if(id===run.current&&!signal.aborted)setShared({pending:type==='scene'&&result.result?.approval===0});
     }catch(e){if(id===run.current&&!signal.aborted){if(e instanceof AuthenticationError)location.replace('/login');else setError(failureMessage(e,`Your ${labelType} could not be shared. Please retry.`));}}finally{if(id===run.current){locked.current=false;setBusy(false);}}
   }
   if(shared)return <ShareSuccess onContinue={()=>onShared(shared.pending)} destination={destination} type={type} pending={shared.pending}/>;
@@ -61,13 +81,19 @@ export default function QuickShareModal({session,client,type,limit,communityEnti
       <input hidden type="file" ref={input} accept="image/*,video/*" onChange={e=>void choose(e.target.files)}/>
       {tooLong&&<p className="quick-duration-warning" role="alert">This video is longer than {maxDuration}. Open Studio Editor to trim it before sharing.</p>}
       <label className="field"><span>{type==='moment'?`Caption · ${[...form.caption].length}/120`:'Caption'}</span><textarea rows={3} placeholder="Say something about it…" disabled={busy||opening} value={form.caption} onChange={e=>setForm({...form,caption:type==='moment'?[...e.target.value].slice(0,120).join(''):e.target.value})}/></label>
-      {inCommunity?<><p className="help-text">Posting to {communityName??'your community'}</p><label className="check-field"><input type="checkbox" disabled={busy||opening} checked={form.isAnonymous??false} onChange={e=>setForm({...form,isAnonymous:e.target.checked})}/>Post anonymously</label></>:<label className="field"><span>Who can see this?</span><select disabled={busy||opening} value={form.privacy} onChange={e=>setForm({...form,privacy:e.target.value as PublishForm['privacy']})}><option value="public">Public · Anyone on Chatterloop</option><option value="connections">Contacts · People in your contacts</option>{type==='scene'&&<option value="private">Only me</option>}</select></label>}
+      {type==='scene'&&<SceneDestinationField client={client} communityId={communityEntityId} communityName={communityName}
+        tagged={form.tagged??[]} disabled={busy||opening||resolvingTag} onChange={community=>{
+          setChosenCommunity(community);setCommunityEntityId(community?.entity_id);
+          setForm(previous=>({...previous,isAnonymous:false}));
+        }}/>}
+      {inCommunity?<label className="check-field"><input type="checkbox" disabled={busy||opening} checked={form.isAnonymous??false} onChange={e=>setForm({...form,isAnonymous:e.target.checked})}/>Post anonymously</label>:<label className="field"><span>Who can see this?</span><select disabled={busy||opening} value={form.privacy} onChange={e=>setForm({...form,privacy:e.target.value as PublishForm['privacy']})}><option value="public">Public · Anyone on Chatterloop</option><option value="connections">Contacts · People in your contacts</option>{type==='scene'&&<option value="private">Only me</option>}</select></label>}
       {type==='scene'&&client&&<SceneTagsField client={client} communityId={communityEntityId} value={form.tagged??[]}
-        disabled={busy||opening} onChange={tagged=>setForm(previous=>({...previous,tagged}))}/>}
+        disabled={busy||opening||resolvingTag} onChange={tagged=>setForm(previous=>({...previous,tagged}))}/>}
+      {tagError&&<p className="help-text" role="status">{tagError}</p>}
       {type==='moment'&&<label className="check-field"><input type="checkbox" disabled={busy||opening} checked={form.allowReplies} onChange={e=>setForm({...form,allowReplies:e.target.checked})}/>Allow replies &amp; reactions</label>}
-      <button className="quick-edit" disabled={!project||busy||opening} onClick={()=>project&&onEdit({...project,publishForm:form})}><Clapperboard size={17}/><span>Edit in Studio<small>Add text, layers, music and finishing touches</small></span></button>
+      <button className="quick-edit" disabled={!project||busy||opening||resolvingTag} onClick={()=>project&&onEdit({...project,communityEntityId,publishForm:form})}><Clapperboard size={17}/><span>Edit in Studio<small>Add text, layers, music and finishing touches</small></span></button>
       {error&&<p className="error-message" role="alert">{error}</p>}{(busy||opening)&&<div className={`progress-status${opening&&!busy?' opening-status':''}`} role="status">{busy?<progress max={1} value={progress}/>:<Loader2 size={16} className="spin"/>}<span>{label}{busy?` · ${Math.round(progress*100)}%`:''}</span></div>}
-      <div className="quick-footer">{type==='moment'&&<small>Disappears from the feed after 24 hours</small>}<div className="modal-actions">{busy||opening?<button onClick={cancel}>Cancel</button>:<><button onClick={onClose}>Cancel</button><button className="primary" disabled={!project||!client||session.preview||tooLong} onClick={()=>void share()}><ArrowUpRight size={16}/>{error?'Retry sharing':`Share ${labelType}`}</button></>}</div></div>
+      <div className="quick-footer">{type==='moment'&&<small>Disappears from the feed after 24 hours</small>}<div className="modal-actions">{busy||opening?<button onClick={cancel}>Cancel</button>:<><button onClick={onClose}>Cancel</button><button className="primary" disabled={!project||!client||session.preview||tooLong||resolvingTag} onClick={()=>void share()}><ArrowUpRight size={16}/>{error?'Retry sharing':`Share ${labelType}`}</button></>}</div></div>
     </div>
   </section></div>;
 }

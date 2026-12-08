@@ -24,6 +24,11 @@ test('webapp entry stays temporary and returns to its page; successful sharing r
   const scene='?compose=scene&from=webapp&returnTo=%2Fcommunity%2Fcoast&community=coast-entity';
   assert.equal(composeType(scene),'scene');assert.equal(shareDestination(entryContext(scene),'scene'),'/community/coast');
   assert.deepEqual(entryContext(entryQuery(entryContext(scene))),entryContext(scene));
+  const wall=entryContext('?compose=scene&from=webapp&returnTo=%2Fmaya&tagEntityId=person&tagHandle=maya');
+  assert.equal(wall.profileTag.entityId,'person');assert.equal(wall.profileTag.handle,'maya');
+  assert.equal(wall.communityEntityId,undefined);
+  assert.deepEqual(entryContext(entryQuery(wall)),wall);
+  assert.equal(entryContext(`${scene}&tagEntityId=person&tagHandle=maya`).profileTag,undefined);
   for(const path of ['https://evil.test','//evil.test','/\\evil.test','/%2f%2fevil.test','/studio/?compose=moment','/login'])assert.equal(safeReturnTo(path),'/');
 });
 test('quick-share opens long videos for editing while only publishing enforces two minutes',()=>{

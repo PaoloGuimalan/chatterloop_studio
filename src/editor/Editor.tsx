@@ -6,7 +6,7 @@ import Properties from './Properties';
 import {completeGesture,type EditHistory} from './history';
 import {normalizeProject,insertionTime,insertClips,placeItem,removeItem,slideItem,resizeItem,splitItem,duplicateTimelineItem,liftClip,dropLayer,restackItem,anchorItem,reorderClip,moveItem,orderedOverlays,withAutoFades,type TimelineKind,type Pick} from './timelineRules';
 import {fillScale,defaultScale} from './geometry';
-import {type Session,type Client,AuthenticationError} from '../platform/client';
+import {type Session,type Client,type SceneCommunity,AuthenticationError} from '../platform/client';
 import {saveDraft,removeDraft} from '../platform/storage';
 import {leaveStudio} from '../platform/routes';
 import {entryContext,shareDestination,shareDestinationLabel,shouldWarnBeforeUnload,type EntryContext} from '../platform/entry';
@@ -18,17 +18,21 @@ import {loadEngine,render,cancelRender,probeMedia} from '../engine/render';
 import {PublishRender} from '../engine/share';
 import {rememberShared} from '../platform/shareNotice';
 import SceneTagsField from './SceneTagsField';
+import SceneDestinationField from './SceneDestinationField';
 import ShareSuccess from './ShareSuccess';
-import {contentLabel,duration,exportFrameRate,uid,clipFor,validateProject,type Project,type Asset,type TextLayer,type PublishForm} from './model';
+import {contentLabel,duration,exportFrameRate,uid,clipFor,validateProject,type Project,type Asset,type TextLayer,type PublishForm,type TaggedEntity} from './model';
 import Preview,{timecode} from './Preview';
 
 type Tab='Media'|'Text'|'Layers'|'Audio'|'Canvas';
 const tabs=[{name:'Media' as Tab,Icon:ImageIcon},{name:'Text' as Tab,Icon:Type},{name:'Layers' as Tab,Icon:Layers},{name:'Audio' as Tab,Icon:Music},{name:'Canvas' as Tab,Icon:SquareDashed}];
 function useUrls(assets:Asset[]){const [urls,setUrls]=useState<Record<string,string>>({});useEffect(()=>{const next=Object.fromEntries(assets.map(asset=>[asset.id,URL.createObjectURL(asset.file)]));setUrls(next);return()=>Object.values(next).forEach(URL.revokeObjectURL);},[assets]);return urls;}
 
-export default function Editor({initial,session,client,themeButton,limit,communityName,entry=entryContext(''),registerExitGuard,onExit}:{initial:Project;session:Session;client?:Client;themeButton:ReactNode;limit:PublishingLimit;communityName?:string;entry?:EntryContext;registerExitGuard?:(guard:(()=>boolean)|undefined)=>void;onExit?:()=>void}){
+export default function Editor({initial,session,client,themeButton,limit,communityName:initialCommunityName,entry=entryContext(''),registerExitGuard,onExit}:{initial:Project;session:Session;client?:Client;themeButton:ReactNode;limit:PublishingLimit;communityName?:string;entry?:EntryContext;registerExitGuard?:(guard:(()=>boolean)|undefined)=>void;onExit?:()=>void}){
   const [history,setHistory]=useState(()=>({past:[] as Project[],now:normalizeProject(initial),future:[] as Project[]})),project=history.now,latest=useRef(project);latest.current=project;
-  const type=project.contentType,label=contentLabel(type),inCommunity=type==='scene'&&!!project.communityEntityId;
+  const [communityEntityId,setCommunityEntityId]=useState(initial.communityEntityId),[chosenCommunity,setChosenCommunity]=useState<SceneCommunity>();
+  const destinationId=useRef(communityEntityId);destinationId.current=communityEntityId;
+  const communityName=chosenCommunity?.name??(communityEntityId===initial.communityEntityId?initialCommunityName:undefined);
+  const type=project.contentType,label=contentLabel(type),inCommunity=type==='scene'&&!!communityEntityId;
   const trimMessage=trimToShare(type,limit);
   const [exportFile,setExportFile]=useState<{url:string;name:string}|null>(null),downloadLink=useRef<HTMLAnchorElement>(null);
   useEffect(()=>{if(!exportFile)return;downloadLink.current?.click();return()=>URL.revokeObjectURL(exportFile.url);},[exportFile]);
@@ -39,8 +43,16 @@ export default function Editor({initial,session,client,themeButton,limit,communi
   const [dialog,setDialog]=useState<'export'|'share'|null>(null),[busy,setBusy]=useState(false),[progress,setProgress]=useState(0),[progressLabel,setProgressLabel]=useState(''),[edge,setEdge]=useState<720|1080>(720),[caption,setCaption]=useState(initial.publishForm?.caption??''),[privacy,setPrivacy]=useState<PublishForm['privacy']>(initial.publishForm?.privacy??'public'),[allowReplies,setAllowReplies]=useState(initial.publishForm?.allowReplies??true),[success,setSuccess]=useState('');
   const [leaveOpen,setLeaveOpen]=useState(false),[leavingBusy,setLeavingBusy]=useState(false),[dragging,setDragging]=useState(false),persistAllowed=useRef(entry.autosave),leaving=useRef(false),executeLock=useRef(false),shareJob=useRef(new PublishRender());
   const [shared,setShared]=useState<{pending:boolean}>(),[isAnonymous,setAnonymous]=useState(initial.publishForm?.isAnonymous??false);
-  const [tagged,setTagged]=useState(initial.publishForm?.tagged??[]);
+  const [tagged,setTagged]=useState(initial.publishForm?.tagged??[]),[tagsOpen,setTagsOpen]=useState(false);
+  function updateTags(value:TaggedEntity[]){dirty.current=true;setTagged(value);}
+  function updateDestination(community?:SceneCommunity){
+    dirty.current=true;setChosenCommunity(community);setCommunityEntityId(community?.entity_id);setAnonymous(false);
+  }
   const latestForm=useRef<PublishForm>({caption,privacy,allowReplies});latestForm.current={caption,privacy,allowReplies,...(inCommunity?{isAnonymous}:{}),...(type==='scene'?{tagged}:{})};
+  function draftWithPublishSettings(){
+    const draft=latest.current;
+    return {...draft,...(draft.contentType==='scene'?{communityEntityId:destinationId.current}:{}),publishForm:latestForm.current};
+  }
   const controller=useRef<AbortController>(),fileInput=useRef<HTMLInputElement>(null),saveTimer=useRef<ReturnType<typeof setTimeout>>(),runId=useRef(0),mounted=useRef(true),dirty=useRef(false);const urls=useUrls(project.assets),total=duration(project);
   const selected=selection?project[selection.kind].find(item=>item.id===selection.id):undefined;
   const selectedAsset=selected&&'assetId'in selected?project.assets.find(a=>a.id===selected.assetId):undefined;
@@ -72,13 +84,13 @@ export default function Editor({initial,session,client,themeButton,limit,communi
     if(action==='rotate'){updateSelected({rotation:((Math.floor((selected.rotation??0)/90)+1)*90)%360});return;}
     updateSelected({x:.5,y:.5,rotation:0,scale:action==='fill'&&selectedAsset?fillScale(selectedAsset.width/selectedAsset.height,project.orientation==='portrait'?9/16:16/9):action==='reset'?(selection.kind==='layers'?.6:selectedAsset?defaultScale(selectedAsset,project.orientation):1):1});
   }
-  useEffect(()=>{let active=true;mounted.current=true;void loadEngine(import.meta.env.BASE_URL).then(()=>{if(active)setEngineState('Engine ready');}).catch(()=>{if(active)setEngineState('Engine loads again on export');});return()=>{active=false;mounted.current=false;runId.current++;importRun.current++;controller.current?.abort();cancelRender();shareJob.current.clear();if(dirty.current&&persistAllowed.current&&!leaving.current)void saveDraft({...latest.current,publishForm:latestForm.current}).catch(()=>{});};},[]);
-  useEffect(()=>{if(!entry.autosave){setSaved('Not saved as a draft');return;}if(!dirty.current){setSaved('All changes saved');return;}setSaved('Saving…');let current=true;saveTimer.current=setTimeout(()=>{void saveDraft({...project,publishForm:latestForm.current}).then(()=>{if(current){dirty.current=false;setSaved('All changes saved');}}).catch(()=>{if(current){setSaved('Not saved');setError('Draft storage is unavailable or full. Export your edit before leaving.');}});},800);return()=>{current=false;clearTimeout(saveTimer.current);};},[project,caption,privacy,allowReplies,isAnonymous,tagged,entry.autosave]);
+  useEffect(()=>{let active=true;mounted.current=true;void loadEngine(import.meta.env.BASE_URL).then(()=>{if(active)setEngineState('Engine ready');}).catch(()=>{if(active)setEngineState('Engine loads again on export');});return()=>{active=false;mounted.current=false;runId.current++;importRun.current++;controller.current?.abort();cancelRender();shareJob.current.clear();if(dirty.current&&persistAllowed.current&&!leaving.current)void saveDraft(draftWithPublishSettings()).catch(()=>{});};},[]);
+  useEffect(()=>{if(!entry.autosave){setSaved('Not saved as a draft');return;}if(!dirty.current){setSaved('All changes saved');return;}setSaved('Saving…');let current=true;saveTimer.current=setTimeout(()=>{void saveDraft(draftWithPublishSettings()).then(()=>{if(current){dirty.current=false;setSaved('All changes saved');}}).catch(()=>{if(current){setSaved('Not saved');setError('Draft storage is unavailable or full. Export your edit before leaving.');}});},800);return()=>{current=false;clearTimeout(saveTimer.current);};},[project,caption,privacy,allowReplies,isAnonymous,tagged,communityEntityId,entry.autosave]);
   useEffect(()=>{if(!playing)return;let id=0,previous=performance.now();const tick=(now:number)=>{const delta=(now-previous)/1000;previous=now;setTime(t=>{if(t+delta>=duration(latest.current)){setPlaying(false);return duration(latest.current);}return t+delta;});id=requestAnimationFrame(tick);};id=requestAnimationFrame(tick);return()=>cancelAnimationFrame(id);},[playing]);
   useEffect(()=>{setTime(t=>Math.min(t,total));},[total]);
   useEffect(()=>{const key=(event:KeyboardEvent)=>{const target=event.target as HTMLElement;if(event.code==='Space'&&!dialog&&!busy&&!['INPUT','TEXTAREA','SELECT','BUTTON','SUMMARY'].includes(target.tagName)&&!target.isContentEditable){event.preventDefault();if(total){if(time>=total)setTime(0);setPlaying(value=>!value);}}};addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[dialog,busy,total,time]);
   useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(shouldWarnBeforeUnload({leaving:leaving.current,unsaved:saved!=='All changes saved',busy,importing})){e.preventDefault();e.returnValue='';}};addEventListener('beforeunload',warn);return()=>removeEventListener('beforeunload',warn);},[saved,busy,importing]);
-  async function finishLeave(keep:boolean){setLeavingBusy(true);try{clearTimeout(saveTimer.current);if(keep)await saveDraft({...latest.current,publishForm:latestForm.current,updatedAt:Date.now()});dirty.current=false;persistAllowed.current=false;leaving.current=true;onExit?.();leaveStudio(entry.backTo);}catch{setError('The draft could not be saved. Keep editing and try again.');}finally{setLeavingBusy(false);}}
+  async function finishLeave(keep:boolean){setLeavingBusy(true);try{clearTimeout(saveTimer.current);if(keep)await saveDraft({...draftWithPublishSettings(),updatedAt:Date.now()});dirty.current=false;persistAllowed.current=false;leaving.current=true;onExit?.();leaveStudio(entry.backTo);}catch{setError('The draft could not be saved. Keep editing and try again.');}finally{setLeavingBusy(false);}}
   function leave(){if(busy||importing||leavingBusy)return;setPlaying(false);if(entry.autosave)void finishLeave(true);else if(project.assets.length||total||dirty.current)setLeaveOpen(true);else void finishLeave(false);}
   useEffect(()=>{registerExitGuard?.(()=>{if(leaving.current)return true;leave();return false;});return()=>registerExitGuard?.(undefined);},[registerExitGuard,busy,importing,leavingBusy,entry.autosave,project]);
   function requestAdd(kind:TimelineKind){if(busy||importing)return;if(kind==='texts'){addText();return;}importTarget.current=kind;setTab(kind==='layers'?'Layers':kind==='audio'?'Audio':'Media');if(fileInput.current){fileInput.current.accept=kind==='audio'?'audio/*':'image/*,video/*';fileInput.current.click();}}
@@ -109,7 +121,7 @@ export default function Editor({initial,session,client,themeButton,limit,communi
       if(id!==runId.current||controller.current.signal.aborted)return;
       if(mode==='share'){
         if(!client||session.preview)throw Error('Sharing is disabled in local preview.');
-        setProgressLabel(`Uploading your ${label}…`);const result=await publishProject(client,session,project,output,latestForm.current,controller.current.signal,p=>{if(id===runId.current)setProgress(.7+p*.3);},limit);
+        setProgressLabel(`Uploading your ${label}…`);const result=await publishProject(client,session,draftWithPublishSettings(),output,latestForm.current,controller.current.signal,p=>{if(id===runId.current)setProgress(.7+p*.3);},limit);
         if(id!==runId.current||controller.current.signal.aborted)return;
         clearTimeout(saveTimer.current);persistAllowed.current=false;dirty.current=false;leaving.current=true;if(entry.autosave)await removeDraft(project.id,session).catch(()=>{});
         if(id!==runId.current)return;const pending=type==='scene'&&result.result?.approval===0;rememberShared(type,session.entityId,entry.origin,pending);setDialog(null);setShared({pending});
@@ -125,6 +137,19 @@ export default function Editor({initial,session,client,themeButton,limit,communi
   return <div className="studio-shell" onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}><EditorHeader name={project.name} type={type} saved={saved} session={session} themeButton={themeButton} disabled={busy||importing} shareWarning={shareWarning} onLeave={leave} onRename={name=>change(p=>({...p,name}))} onExport={()=>openDialog('export')} onShare={()=>openDialog('share')}/>
     <input ref={fileInput} hidden type="file" accept="image/*,video/*,audio/*" multiple onChange={e=>void importFiles(e.target.files)}/>
     {importing&&<div className="import-status" role="status"><Loader2 size={15} className="spin"/><span>{importLabel}</span><button onClick={cancelImport}>Cancel import</button></div>}
+    {type==='scene'&&(inCommunity||tagged.length>0||client)&&<div className="scene-editor-context">
+      {inCommunity&&<p>Posting in <strong>{communityName??'your community'}</strong></p>}
+      {tagged.length>0&&<div className="scene-editor-tags">
+        <span>Tagged</span>
+        <ul aria-label="Tagged profiles">
+          {tagged.map(entity=><li key={entity.entity_id} title={entity.display_name}>{entity.display_name}</li>)}
+        </ul>
+      </div>}
+      {client&&<button className="scene-editor-tag-button" type="button" aria-expanded={tagsOpen}
+        disabled={busy||importing} onClick={()=>{setPlaying(false);setTagsOpen(open=>!open);}}>Tag people, pages or bots</button>}
+      {tagsOpen&&client&&<SceneTagsField client={client} communityId={communityEntityId} value={tagged}
+        disabled={busy||importing} focusSearch onChange={updateTags}/>}
+    </div>}
     <div className={`editor-grid ${focusPreview?'preview-focused':''} ${busy||importing?'editor-busy':''}`} style={{'--timeline-height':`${timelineHeight}px`} as CSSProperties}><nav className="tool-rail" aria-label="Editing tools">{tabs.map(({name,Icon})=><button key={name} className={tab===name?'active':''} aria-pressed={tab===name} onClick={()=>setTab(name)}><Icon size={19}/><span>{name}</span></button>)}<button className="back-button" onClick={()=>void leave()} disabled={busy||importing}><ArrowLeft size={18}/><span>Back</span></button></nav>
       <aside className={`library ${dragging?'drop-active':''}`} aria-label="Media library" onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();if(!busy&&!importing)setDragging(true);}}} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false);}} onDrop={e=>{if(!e.dataTransfer.types.includes('Files'))return;e.preventDefault();e.stopPropagation();setDragging(false);void importFiles(e.dataTransfer.files,tab==='Audio'?'audio':tab==='Layers'?'layers':'clips');}}>{dragging&&<div className="drop-label">Drop {tab==='Audio'?'audio':'media'} to add to your edit</div>}<div className="section-heading"><h3>{tab==='Media'?'Your media':tab}</h3>{(tab==='Media'||tab==='Audio')&&<span>{project.assets.filter(a=>tab!=='Audio'||a.kind==='audio').length} files</span>}</div>
         {(tab==='Media'||tab==='Audio')&&<><button className="add-media" disabled={importing||busy} onClick={()=>requestAdd(tab==='Audio'?'audio':'clips')}>{importing?<Loader2 size={16} className="spin"/>:<Plus size={17}/>} {importing?'Opening files…':tab==='Audio'?'Add audio':'Add media'}</button><div className="media-grid">{project.assets.filter(a=>tab!=='Audio'||a.kind==='audio').map(asset=><div className={`media-card ${selectedAsset?.id===asset.id?'selected':''}`} key={asset.id}><button title={`Add ${asset.name} to timeline`} disabled={busy||importing} onClick={()=>addAsset(asset)}><span className="media-thumb">{asset.kind==='image'?<img src={urls[asset.id]} alt=""/>:asset.kind==='video'?<video src={urls[asset.id]} muted preload="metadata"/>:<Music size={26}/>}<small>{Math.round(asset.duration)}s</small></span><span className="media-name" title={asset.name}>{asset.name}</span></button>{asset.kind!=='audio'&&<button className="overlay-add" title={`Add ${asset.name} as a layer`} onClick={()=>addAsset(asset,true)} disabled={busy||importing}>+ Layer</button>}</div>)}</div>{!project.assets.length&&<p className="help-text">Bring in your photos, video clips and music. Your files stay on this device until you share.</p>}<p className="library-note"><HardDrive size={14}/>Files stay on this device</p></>}
@@ -144,9 +169,11 @@ export default function Editor({initial,session,client,themeButton,limit,communi
         <label className="field"><span>Resolution</span><select disabled={busy} value={edge} onChange={e=>setEdge(Number(e.target.value) as 720|1080)}><option value="720">720p · Smaller file</option><option value="1080">1080p · Full HD</option></select></label>
         {dialog==='share'&&<>
           <label className="field"><span>{type==='moment'?`Caption · ${[...caption].length}/120`:'Caption'}</span><textarea rows={3} value={caption} disabled={busy} onChange={e=>{dirty.current=true;setCaption(type==='moment'?[...e.target.value].slice(0,120).join(''):e.target.value);}}/></label>
+          {type==='scene'&&<SceneDestinationField client={client} communityId={communityEntityId} communityName={communityName}
+            tagged={tagged} disabled={busy} onChange={updateDestination}/>}
           {inCommunity?<label className="check-field"><input type="checkbox" checked={isAnonymous} disabled={busy} onChange={e=>{dirty.current=true;setAnonymous(e.target.checked);}}/>Post anonymously</label>:<label className="field"><span>Who can see this?</span><select value={privacy} disabled={busy} onChange={e=>{dirty.current=true;setPrivacy(e.target.value as typeof privacy);}}><option value="public">Public</option><option value="connections">Connections</option>{type==='scene'&&<option value="private">Only me</option>}</select></label>}
-          {type==='scene'&&client&&<SceneTagsField client={client} communityId={project.communityEntityId} value={tagged}
-            disabled={busy} onChange={value=>{dirty.current=true;setTagged(value);}}/>}
+          {type==='scene'&&client&&<SceneTagsField client={client} communityId={communityEntityId} value={tagged}
+            disabled={busy} onChange={updateTags}/>}
           {type==='moment'&&<label className="check-field"><input type="checkbox" checked={allowReplies} disabled={busy} onChange={e=>{dirty.current=true;setAllowReplies(e.target.checked);}}/>Allow replies</label>}
         </>}
         {error&&<p className="error-message" role="alert">{error}</p>}{busy&&<div className="progress-status" role="status"><progress max={1} value={progress}/><span>{progressLabel} · {Math.round(progress*100)}%</span></div>}
