@@ -50,7 +50,7 @@ test('a cold 720p Export needs no 1080p warmup, then Share uses fresh workers an
     // verify the real MP4 crosses that boundary after its WASM heap is freed.
     assert.equal(video.type,'video/mp4');assert.ok(video.size>100);assert.ok(workers.every(worker=>worker.closed));
     return new Blob(['browser-jpeg-fixture'.repeat(10)],{type:'image/jpeg'});
-  }},'../platform/errors':load('platform/errors')};
+  }},'../platform/errors':load('platform/errors'),'../editor/model':load('editor/model')};
   for(const name of ['plan','probe','deadline','settings','progress','files'])modules['./'+name]=load('engine/'+name);
   const api=load('engine/render',{require:name=>modules[name],location:{origin:'https://studio.example'},navigator:{hardwareConcurrency:1},crossOriginIsolated:false,performance});
   const p=load('editor/model').newProject({accountId:'a',entityId:'e'});p.background={type:'color',color:'#000000'};p.assets=[{id:'i',name:'i.png',kind:'image',file:new Blob([image],{type:'image/png'}),width:16,height:28,duration:6,hasAudio:false}];

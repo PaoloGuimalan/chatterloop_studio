@@ -1,4 +1,4 @@
-import {assertOwner,type Project,type Owner} from '../editor/model';
+import {assertOwner,canOpenProject,type Project,type Owner} from '../editor/model';
 let opened:Promise<IDBDatabase>|undefined;
 function database(){return opened??=new Promise<IDBDatabase>((resolve,reject)=>{
   const req=indexedDB.open('chatterloop_studio',1);req.onupgradeneeded=()=>req.result.createObjectStore('drafts',{keyPath:'id'});
@@ -10,7 +10,7 @@ async function transaction<T>(mode:IDBTransactionMode,operation:(store:IDBObject
 }
 export async function saveDraft(project:Project){await transaction('readwrite',store=>store.put({...project,owner:{accountId:project.owner.accountId,entityId:project.owner.entityId}}));}
 export async function loadDraft(id:string,owner:Owner){const p=await transaction<Project|undefined>('readonly',store=>store.get(id));if(!p)throw Error('This draft is unavailable on this device.');assertOwner(p,owner);return p;}
-export async function listDrafts(owner:Owner){return(await transaction<Project[]>('readonly',store=>store.getAll())).filter(p=>p.version===1&&p.owner.accountId===owner.accountId&&p.owner.entityId===owner.entityId&&p.contentType==='moment').sort((a,b)=>b.updatedAt-a.updatedAt);}
+export async function listDrafts(owner:Owner){return(await transaction<Project[]>('readonly',store=>store.getAll())).filter(p=>canOpenProject(p,owner)).sort((a,b)=>b.updatedAt-a.updatedAt);}
 export async function removeDraft(id:string,owner:Owner){await loadDraft(id,owner);await transaction('readwrite',store=>store.delete(id));}
 export async function avatarBlob(entityId:string):Promise<Blob|null>{
   return new Promise(resolve=>{

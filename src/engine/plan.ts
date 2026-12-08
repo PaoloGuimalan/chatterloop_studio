@@ -1,12 +1,14 @@
 import {duration,exportFrameRate,validateProject,type Project,type Asset,type Clip} from '../editor/model';
 import {orderedOverlays} from '../editor/timelineRules';
 import {visibleMediaRect} from '../editor/geometry';
+import {defaultPublishingLimits,trimToShare,type PublishingLimit} from '../platform/mediaConfig';
 export interface TextFile {name:string;layerId?:string;start:number;duration:number;blob?:Blob;x?:number;y?:number}
-export interface RenderOptions {edge:720|1080;publish:boolean;textFiles:TextFile[];threads?:number;bitrateScale?:number}
+export interface RenderOptions {edge:720|1080;publish:boolean;textFiles:TextFile[];threads?:number;bitrateScale?:number;limit?:PublishingLimit}
 const number=(value:number)=>Number(value.toFixed(4));
 export function renderPlan(project:Project,options:RenderOptions){
   validateProject(project);const total=duration(project),fps=exportFrameRate(project);
-  if(options.publish&&total>120)throw Error('Trim this Moment to 2 minutes or less before sharing. Export can keep the full edit.');
+  const limit=options.publish?(options.limit??defaultPublishingLimits[project.contentType]):undefined;
+  if(limit&&total>limit.maxSeconds)throw Error(`${trimToShare(project.contentType,limit)} Export can keep the full edit.`);
   const width=project.orientation==='portrait'?options.edge:options.edge*16/9;
   const height=project.orientation==='portrait'?options.edge*16/9:options.edge;
   const w=Math.round(width/2)*2,h=Math.round(height/2)*2;
@@ -70,9 +72,9 @@ export function renderPlan(project:Project,options:RenderOptions){
   filters.push(`anullsrc=channel_layout=stereo:sample_rate=44100,atrim=duration=${number(total)}[silence]`);audioLabels.unshift('silence');
   filters.push(`${audioLabels.map(label=>`[${label}]`).join('')}amix=inputs=${audioLabels.length}:duration=longest:normalize=0,alimiter=limit=0.95,atrim=duration=${number(total)}[audio]`);
   filters.push(`[${canvas}]format=yuv420p[video]`);
-  // A 100 MiB Moment keeps a margin for AAC and container overhead.
-  const bitrate=options.publish?Math.floor(Math.min(12000000,Math.floor(100*1024*1024*.82*8/total)-128000)*(options.bitrateScale??1)):12000000;
+  // Reserve space for AAC and container overhead.
+  const bitrate=limit?Math.max(1000,Math.floor(Math.min(12000000,Math.floor(limit.maxBytes*.82*8/total)-128000)*(options.bitrateScale??1))):12000000;
   const threads=Math.max(1,Math.min(4,Math.floor(options.threads||1)));
   args.push('-filter_complex_threads','1','-filter_complex',filters.join(';'),'-map','[video]','-map','[audio]','-t',String(number(total)),'-r',String(fps),'-c:v','libx264','-preset','ultrafast','-crf','22','-maxrate',String(bitrate),'-bufsize',String(bitrate*2),'-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart','-threads',String(threads),'output.mp4');
-  return{args,files,width:w,height:h,duration:total,fps};
+  return{args,files,width:w,height:h,duration:total,fps,maxBytes:limit?.maxBytes};
 }

@@ -1,8 +1,10 @@
 import type {Client,Session} from './client';
-import type {Project} from '../editor/model';
-import {momentSource,hasSound,duration} from '../editor/model';
-async function upload(client:Client,blob:Blob,name:string,purpose:string,signal:AbortSignal,onProgress:(progress:number)=>void){
-  const created=await client.request('/media/uploads','POST',{purpose,files:[{name,size:blob.size,type:blob.type}]},signal);
+import {contentLabel,momentSource,hasSound,duration,type Project,type PublishForm} from '../editor/model';
+import {defaultPublishingLimits,trimToShare} from './mediaConfig';
+type UploadContext={community_entity_id:string;is_anonymous:boolean};
+const cancelUpload=(client:Client,id:string)=>client.request(`/media/uploads/${encodeURIComponent(id)}`,'DELETE').catch(()=>{});
+async function upload(client:Client,blob:Blob,name:string,purpose:string,signal:AbortSignal,onProgress:(progress:number)=>void,context?:UploadContext){
+  const created=await client.request('/media/uploads','POST',{purpose,files:[{name,size:blob.size,type:blob.type}],...(context?{context}:{})},signal);
   const plan=created.uploads?.[0];if(!plan?.uploadID)throw Error('Upload could not be prepared.');
   try{
     if(plan.mode==='single'){
@@ -16,16 +18,38 @@ async function upload(client:Client,blob:Blob,name:string,purpose:string,signal:
     const completed=await client.request('/media/uploads/complete','POST',{uploads:[{uploadID:plan.uploadID}]},signal);
     if(!completed.results?.[0]?.ok)throw Error(completed.results?.[0]?.message||'Upload could not be confirmed.');
     return{url:plan.fileUrl,uploadID:plan.uploadID};
-  }catch(error){void client.request(`/media/uploads/${encodeURIComponent(plan.uploadID)}`,'DELETE').catch(()=>{});throw error;}
+  }catch(error){void cancelUpload(client,plan.uploadID);throw error;}
 }
-export async function publishMoment(client:Client,session:Session,project:Project,output:{video:Blob;poster:Blob|null;width:number;height:number},form:{caption:string;privacy:'public'|'connections';allowReplies:boolean},signal:AbortSignal,onProgress:(progress:number)=>void){
+export async function publishProject(client:Client,session:Session,project:Project,output:{video:Blob;poster:Blob|null;width:number;height:number},form:PublishForm,signal:AbortSignal,onProgress:(progress:number)=>void,limit=defaultPublishingLimits[project.contentType]){
   if(session.preview)throw Error('Publishing is unavailable in local preview.');
   if(project.owner.accountId!==session.accountId||project.owner.entityId!==session.entityId)throw Error('This draft belongs to a different acting account.');
-  if(duration(project)>120)throw Error('Trim this Moment to 2 minutes or less before sharing.');
-  if([...form.caption].length>120)throw Error('Keep the caption within 120 characters.');
-  if(!output.poster)throw Error('The Moment poster is missing. Render this Moment again before sharing.');
-  const video=await upload(client,output.video,'moment.mp4','moment',signal,p=>onProgress(p*.85));
-  const poster=await upload(client,output.poster,'poster.jpg','moment_poster',signal,p=>onProgress(.85+p*.14));
-  const payload={content:{reference:{reference:video.url,referenceMediaType:'video/mp4',name:'moment.mp4'},data:form.caption},privacy:{status:form.privacy},allowReplies:form.allowReplies,tagging:{isTagged:false,users:[]},poster:{url:poster.url,w:output.width,h:output.height},source:momentSource(project),hasAudio:hasSound(project)};
-  return client.request('/posts/moments/create','POST',{token:await client.sign(payload)},signal);
+  const type=project.contentType,label=contentLabel(type);
+  if(duration(project)>limit.maxSeconds)throw Error(trimToShare(type,limit));
+  if(type==='moment'&&[...form.caption].length>120)throw Error('Keep the caption within 120 characters.');
+  if(!output.poster)throw Error(`The ${label} poster is missing. Render this ${label} again before sharing.`);
+  if(output.video.size>limit.maxBytes)throw Error(`This ${label} exceeds the upload size limit. Try 720p or shorten the edit.`);
+
+  let context:UploadContext|undefined;
+  if(type==='scene'&&project.communityEntityId){
+    const community=await client.community(project.communityEntityId,signal);
+    if(community.entity_id!==project.communityEntityId||!community.is_member)throw Error('Join this community before posting in it.');
+    if(community.capabilities?.can_submit_posts===false)throw Error('You do not have permission to post in this community.');
+    context={community_entity_id:community.entity_id,is_anonymous:form.isAnonymous===true};
+  }
+  const name=`${type}.mp4`;
+  const tags=type==='scene'?form.tagged?.map(entity=>entity.entity_id)??[]:[];
+  const video=await upload(client,output.video,name,type,signal,p=>onProgress(p*.85),context);
+  let poster:Awaited<ReturnType<typeof upload>>|undefined,token:string;
+  try{
+    poster=await upload(client,output.poster,'poster.jpg',`${type}_poster`,signal,p=>onProgress(.85+p*.14),context);
+    const payload={content:{reference:{reference:video.url,referenceMediaType:'video/mp4',name},data:form.caption},privacy:{status:form.privacy},tagging:{isTagged:tags.length>0,users:tags},poster:{url:poster.url,w:output.width,h:output.height},
+      ...(type==='moment'?{allowReplies:form.allowReplies,source:momentSource(project),hasAudio:hasSound(project)}:context),
+    };
+    token=await client.sign(payload);
+    signal.throwIfAborted();
+  }catch(error){
+    if(type==='scene'){void cancelUpload(client,video.uploadID);if(poster)void cancelUpload(client,poster.uploadID);}
+    throw error;
+  }
+  return client.request(`/posts/${type}s/create`,'POST',{token},signal);
 }

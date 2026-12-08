@@ -58,11 +58,11 @@ test('a changed identity blocks old API requests; nonce/config failures remain r
 });
 test('publishing rejects overlong Moments before preparing or transferring uploads',async()=>{
   let requests=0,transfers=0;
-  const {publishMoment}=load('platform/publish',{fetch:async()=>{transfers++;return new Response('',{status:200});}});
+  const {publishProject}=load('platform/publish',{fetch:async()=>{transfers++;return new Response('',{status:200});}});
   const {newProject}=load('editor/model'),project=newProject({accountId:'a',entityId:'e'});
   project.clips=[{id:'c',assetId:'v',start:0,duration:120.1}];
   const client={request:async()=>{requests++;return{};},sign:async()=>{throw Error('An overlong Moment must never be signed');}};
-  await assert.rejects(publishMoment(client,{accountId:'a',entityId:'e'},project,{video:new Blob(['mp4']),poster:new Blob(['poster']),width:720,height:1280},{caption:'',privacy:'public',allowReplies:true},new AbortController().signal,()=>{}),/2 minutes/);
+  await assert.rejects(publishProject(client,{accountId:'a',entityId:'e'},project,{video:new Blob(['mp4']),poster:new Blob(['poster']),width:720,height:1280},{caption:'',privacy:'public',allowReplies:true},new AbortController().signal,()=>{}),/2 minutes/);
   assert.equal(requests,0);assert.equal(transfers,0);
 });
 
@@ -76,10 +76,10 @@ test('publishing uses existing signed Moment contract and direct storage PUTs wi
     return{status:true};
   },sign:async payload=>{signed=payload;return 'signed-payload';}};
   const {newProject}=load('editor/model'),p=newProject({accountId:'a',entityId:'realm'}),session={accountId:'a',entityId:'realm'};
-  await m.publishMoment(client,session,p,{video:new Blob(['12345'],{type:'video/mp4'}),poster:new Blob(['12'],{type:'image/jpeg'}),width:720,height:1280},{caption:'Hello 🌊',privacy:'public',allowReplies:true},new AbortController().signal,()=>{});
+  await m.publishProject(client,session,p,{video:new Blob(['12345'],{type:'video/mp4'}),poster:new Blob(['12'],{type:'image/jpeg'}),width:720,height:1280},{caption:'Hello 🌊',privacy:'public',allowReplies:true},new AbortController().signal,()=>{});
   assert.deepEqual(transfers.map(t=>t.body.size),[3,2,2]);assert.ok(transfers.every(t=>!Object.keys(t.headers).some(h=>/token|nonce/i.test(h))));
   assert.equal(signed.content.reference.reference,'https://media.example/video.mp4');assert.equal(signed.poster.url,'https://media.example/poster.jpg');assert.equal(signed.content.data,'Hello 🌊');assert.equal(requests.at(-1).path,'/posts/moments/create');assert.equal(requests.at(-1).body.token,'signed-payload');
-  await assert.rejects(m.publishMoment(client,{...session,entityId:'other'},p,{}, {},new AbortController().signal,()=>{}),/different acting account/);
+  await assert.rejects(m.publishProject(client,{...session,entityId:'other'},p,{}, {},new AbortController().signal,()=>{}),/different acting account/);
 });
 test('invalid transform and trim values cannot reach the render engine',()=>{
   const {newProject,validateProject}=load('editor/model');const p=newProject({accountId:'a',entityId:'e'});
@@ -105,11 +105,38 @@ test('nonce encryption and signed bodies match existing backend contracts',async
   assert.equal(parts[2],crypto.createHmac('sha256',key).update(parts.slice(0,2).join('.')).digest('base64url'));
   assert.equal(JSON.parse(Buffer.from(parts[1],'base64url')).caption,'Hello 🌊');
 });
-test('routing keeps Studio paths scoped and Scenes disabled',()=>{
+test('routing opens and restores Scene projects independently of Moments',()=>{
   const {route}=load('platform/routes');assert.equal(typeof route,'function');
   assert.equal(route('/studio/').kind,'home');assert.equal(route('/studio/moments/new').kind,'new');
-  assert.equal(route('/studio/scenes/new').kind,'disabled');assert.equal(route('/studio/scenes/drafts/id').kind,'disabled');
+  assert.equal(route('/studio/scenes/new').kind,'new');assert.equal(route('/studio/scenes/new').contentType,'scene');
+  assert.equal(route('/studio/scenes/edit').contentType,'scene');assert.equal(route('/studio/scenes/drafts/id').id,'id');
   assert.equal(route('/someone').kind,'missing');assert.equal(route('/studio/moments/drafts/abc').id,'abc');
+});
+test('Scene publishing stages both files for the selected community before signing',async()=>{
+  const requests=[];let signed;
+  const {publishProject}=load('platform/publish',{fetch:async()=>new Response('',{status:200})});
+  const session={accountId:'a',entityId:'actor'};
+  const project=load('editor/model').newProject(session,'scene','community');
+  const client={community:async()=>({entity_id:'community',is_member:true}),request:async(path,method,body)=>{
+    requests.push({path,method,body});
+    if(path==='/media/uploads')return{uploads:[{uploadID:body.purpose,fileUrl:`https://media.example/${body.purpose}`,mode:'single',url:'https://storage.example/upload'}]};
+    if(path==='/media/uploads/complete')return{results:[{ok:true}]};
+    return{result:{approval:0}};
+  },sign:async payload=>{signed=payload;return 'signed';}};
+  const output={video:new Blob(['mp4']),poster:new Blob(['jpg']),width:720,height:1280};
+  const form={caption:'A Scene',privacy:'public',allowReplies:true,isAnonymous:true,tagged:[{entity_id:'guide',display_name:'Trail Guide'}]};
+  await publishProject(client,session,project,output,form,new AbortController().signal,()=>{});
+  const uploads=requests.filter(({path})=>path==='/media/uploads');
+  assert.equal(uploads.map(({body})=>body.purpose).join(','),'scene,scene_poster');
+  assert.ok(uploads.every(({body})=>body.context.community_entity_id==='community'&&body.context.is_anonymous===true));
+  assert.equal(signed.content.reference.reference,'https://media.example/scene');
+  assert.equal(signed.poster.url,'https://media.example/scene_poster');
+  assert.equal(signed.community_entity_id,'community');assert.equal(signed.is_anonymous,true);
+  assert.equal(signed.tagging.isTagged,true);assert.equal(signed.tagging.users.join(','),'guide');
+  assert.equal(requests.at(-1).path,'/posts/scenes/create');
+  requests.length=0;client.community=async()=>({entity_id:'community',is_member:true,capabilities:{can_submit_posts:false}});
+  await assert.rejects(publishProject(client,session,project,output,form,new AbortController().signal,()=>{}),/permission/i);
+  assert.equal(requests.length,0);
 });
 test('clips split at timeline time without losing source trims; ownership is enforced',()=>{
   const {newProject,splitClip,duration,assertOwner}=load('editor/model');assert.equal(typeof newProject,'function');

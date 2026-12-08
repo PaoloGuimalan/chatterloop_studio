@@ -1,13 +1,13 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {Maximize,Minimize,Play,Pause,SkipBack,SkipForward,Smartphone,PanelBottomClose,PanelBottomOpen,AlertTriangle} from 'lucide-react';
-import {duration,playbackSources,type Project,type Clip} from './model';
+import {contentLabel,duration,playbackSources,type Project,type Clip} from './model';
 import {paintText} from '../engine/media';
 import {orderedOverlays,type Pick} from './timelineRules';
 import {fitCanvas,fillScale,mediaBounds,textBounds,type Transform} from './geometry';
 import useCanvasInteraction from './useCanvasInteraction';
 export function timecode(value:number){const seconds=Math.max(0,value);return `${Math.floor(seconds/60).toString().padStart(2,'0')}:${(seconds%60).toFixed(1).padStart(4,'0')}`;}
-interface Props{project:Project;time:number;playing:boolean;setTime:(value:number)=>void;setPlaying:(value:boolean)=>void;historyControls:ReactNode;onOrientationChange:(value:Project['orientation'])=>void;selection:Pick|null;busy:boolean;onSelect:(pick:Pick|null)=>void;onTransform:(pick:Pick,transform:Transform)=>void;onGestureStart:()=>void;onGestureEnd:(cancel?:boolean)=>void;focusPreview:boolean;onToggleFocus:()=>void;}
-export default function Preview({project,time,playing,setTime,setPlaying,historyControls,onOrientationChange,selection,busy,onSelect,onTransform,onGestureStart,onGestureEnd,focusPreview,onToggleFocus}:Props){
+interface Props{project:Project;time:number;playing:boolean;setTime:(value:number)=>void;setPlaying:(value:boolean)=>void;historyControls:ReactNode;onOrientationChange:(value:Project['orientation'])=>void;selection:Pick|null;busy:boolean;shareWarning?:string;onSelect:(pick:Pick|null)=>void;onTransform:(pick:Pick,transform:Transform)=>void;onGestureStart:()=>void;onGestureEnd:(cancel?:boolean)=>void;focusPreview:boolean;onToggleFocus:()=>void;}
+export default function Preview({project,time,playing,setTime,setPlaying,historyControls,onOrientationChange,selection,busy,shareWarning,onSelect,onTransform,onGestureStart,onGestureEnd,focusPreview,onToggleFocus}:Props){
   const canvas=useRef<HTMLCanvasElement>(null),surface=useRef<HTMLDivElement>(null),media=useRef(new Map<string,HTMLImageElement|HTMLMediaElement>()),state=useRef({project,time,playing});state.current={project,time,playing};
   const [expanded,setExpanded]=useState(false),[nativeFull,setNativeFull]=useState(false);
   const holder=useRef<HTMLDivElement>(null),frame=useRef<HTMLDivElement>(null),[space,setSpace]=useState({width:0,height:0});
@@ -75,10 +75,10 @@ export default function Preview({project,time,playing,setTime,setPlaying,history
     <div className="preview-heading"><label className="canvas-format"><Smartphone size={14}/><select aria-label="Canvas orientation" disabled={busy} value={project.orientation} onChange={e=>onOrientationChange(e.target.value as Project['orientation'])}><option value="portrait">Portrait · 9:16</option><option value="landscape">Landscape · 16:9</option></select></label>
       <div className="preview-tools">{historyControls}<button className="icon-button" title={focusPreview?'Show editing panels':'Hide editing panels'} aria-label={focusPreview?'Show editing panels':'Hide editing panels'} onClick={onToggleFocus}>{focusPreview?<PanelBottomOpen size={17}/>:<PanelBottomClose size={17}/>}</button><button className="icon-button" title={expanded||nativeFull?'Exit fullscreen':'Fullscreen preview'} aria-label={expanded||nativeFull?'Exit fullscreen':'Fullscreen preview'} onClick={()=>void fullscreen()}>{expanded||nativeFull?<Minimize size={17}/>:<Maximize size={17}/>}</button></div>
     </div>
-    {duration(project)>120&&<div className="preview-duration-warning" role="status"><AlertTriangle size={16}/><span>This edit exceeds 2 minutes and cannot be shared as a Moment. Trim it to share, or export the full video.</span></div>}
+    {shareWarning&&<div className="preview-duration-warning" role="status"><AlertTriangle size={16}/><span>{shareWarning} You can export the full video.</span></div>}
     <div className="canvas-holder" ref={holder}><div ref={frame} className={`canvas-frame ${project.orientation}`} style={{width:size.width,height:size.height}} onPointerDown={event=>interaction.down(event)} onPointerMove={interaction.move} onPointerUp={event=>interaction.end(event)} onPointerCancel={event=>interaction.end(event,true)} onLostPointerCapture={event=>interaction.end(event,true)} onDoubleClick={doubleClick}>
-      <canvas ref={canvas} aria-label="Moment composition"/>
-      {empty&&<div className="canvas-empty"><span>Make this moment yours</span><small>Add a photo, clip or text to begin</small></div>}
+      <canvas ref={canvas} aria-label={`${contentLabel(project.contentType)} composition`}/>
+      {empty&&<div className="canvas-empty"><span>Make this {project.contentType} yours</span><small>Add a photo, clip or text to begin</small></div>}
       {box&&!busy&&<div className="canvas-selection" style={{left:`${box.x/w*100}%`,top:`${box.y/h*100}%`,width:`${box.width/w*100}%`,height:`${box.height/h*100}%`,transform:`translate(-50%,-50%) rotate(${box.rotation}deg)`}}><button className="canvas-scale-handle" aria-label="Resize selected layer" title="Drag to resize" onPointerDown={event=>interaction.down(event as unknown as React.PointerEvent<HTMLDivElement>,'scale')}/><button className="canvas-rotate-handle" aria-label="Rotate selected layer" title="Drag to rotate" onPointerDown={event=>interaction.down(event as unknown as React.PointerEvent<HTMLDivElement>,'rotate')}>↻</button></div>}
       {interaction.guides.x&&<div className="canvas-guide vertical"/>}{interaction.guides.y&&<div className="canvas-guide horizontal"/>}
     </div></div>

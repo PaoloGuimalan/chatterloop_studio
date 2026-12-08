@@ -9,7 +9,7 @@ async function capturePoster(file:Blob,width:number,height:number,signal?:AbortS
   video.preload='auto';video.muted=true;video.playsInline=true;video.setAttribute('aria-hidden','true');video.style.cssText='position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;bottom:0';document.body.append(video);
   let abort:()=>void=()=>{};
   const cancelled=new Promise<never>((_,reject)=>{abort=()=>reject(signal?.reason||Error('Poster creation cancelled.'));signal?.addEventListener('abort',abort,{once:true});});
-  const task=<T>(promise:Promise<T>)=>withDeadline(Promise.race([promise,cancelled]),15000,'The Moment poster could not be prepared. Please retry.');
+  const task=<T>(promise:Promise<T>)=>withDeadline(Promise.race([promise,cancelled]),15000,'The video poster could not be prepared. Please retry.');
   try{
     await task(new Promise<void>((resolve,reject)=>{
       const ready=()=>{if(video.readyState>=2)resolve();};
@@ -20,9 +20,9 @@ async function capturePoster(file:Blob,width:number,height:number,signal?:AbortS
     }));video.pause();
     signal?.throwIfAborted();
     if(!video.videoWidth||!video.videoHeight)throw Error('The rendered video has no readable poster frame.');
-    canvas.width=width;canvas.height=height;const context=canvas.getContext('2d');if(!context)throw Error('The Moment poster canvas is unavailable.');
+    canvas.width=width;canvas.height=height;const context=canvas.getContext('2d');if(!context)throw Error('The poster canvas is unavailable.');
     context.drawImage(video,0,0,width,height);
-    return await task(new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?.type==='image/jpeg'?resolve(blob):reject(Error('The Moment poster could not be saved as JPEG.')),'image/jpeg',.9)));
+    return await task(new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?.type==='image/jpeg'?resolve(blob):reject(Error('The video poster could not be saved as JPEG.')),'image/jpeg',.9)));
   }finally{
     signal?.removeEventListener('abort',abort);video.onloadeddata=null;video.onloadedmetadata=null;video.oncanplay=null;video.onseeked=null;video.onerror=null;video.pause();video.removeAttribute('src');video.load();video.remove();URL.revokeObjectURL(url);canvas.width=0;canvas.height=0;
   }

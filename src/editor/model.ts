@@ -3,10 +3,13 @@ export interface Asset {id:string;name:string;kind:'image'|'video'|'audio';file:
 export interface Clip {id:string;assetId:string;start:number;duration:number;trimStart:number;volume:number;scale:number;rotation:number;x:number;y:number;lane?:number}
 export interface TextLayer {id:string;text:string;start:number;duration:number;x:number;y:number;size:number;color:string;bold:boolean;boxed:boolean;align:'left'|'center'|'right';font?:'Inter'|'Georgia'|'monospace';lane?:number;scale?:number;rotation?:number}
 export interface AudioTrack {id:string;assetId:string;start:number;duration:number;trimStart:number;volume:number;fadeIn:number;fadeOut:number;lane?:number;autoFades?:boolean}
-export interface MomentForm {caption:string;privacy:'public'|'connections';allowReplies:boolean}
-export interface Project {version:1;id:string;owner:Owner;contentType:'moment';name:string;orientation:'portrait'|'landscape';background:{type:'color'|'blur';color:string};assets:Asset[];clips:Clip[];layers:Clip[];texts:TextLayer[];audio:AudioTrack[];updatedAt:number;publishForm?:MomentForm}
+export type ContentType='moment'|'scene';
+export const contentLabel=(type:ContentType)=>type==='scene'?'Scene':'Moment';
+export interface TaggedEntity {entity_id:string;display_name:string}
+export interface PublishForm {caption:string;privacy:'public'|'connections'|'private';allowReplies:boolean;isAnonymous?:boolean;tagged?:TaggedEntity[]}
+export interface Project {version:1;id:string;owner:Owner;contentType:ContentType;name:string;orientation:'portrait'|'landscape';background:{type:'color'|'blur';color:string};assets:Asset[];clips:Clip[];layers:Clip[];texts:TextLayer[];audio:AudioTrack[];updatedAt:number;publishForm?:PublishForm;communityEntityId?:string}
 export const uid=()=>crypto.randomUUID();
-export function newProject(owner:Owner):Project{return{version:1,id:uid(),owner:{accountId:owner.accountId,entityId:owner.entityId},contentType:'moment',name:'Untitled moment',orientation:'portrait',background:{type:'blur',color:'#111827'},assets:[],clips:[],layers:[],texts:[],audio:[],updatedAt:Date.now()};}
+export function newProject(owner:Owner,contentType:ContentType='moment',communityEntityId?:string):Project{return{version:1,id:uid(),owner:{accountId:owner.accountId,entityId:owner.entityId},contentType,name:`Untitled ${contentType}`,orientation:'portrait',background:{type:'blur',color:'#111827'},assets:[],clips:[],layers:[],texts:[],audio:[],updatedAt:Date.now(),...(contentType==='scene'&&communityEntityId?{communityEntityId}:{})};}
 export function playbackSources(project:Project){return [...project.clips,...project.layers,...project.audio].map(item=>({id:item.id,assetId:item.assetId}));}
 export function duplicateItem(project:Project,kind:'clips'|'layers'|'texts'|'audio',id:string):Project {
   const item=project[kind].find(value=>value.id===id);if(!item)return project;
@@ -16,7 +19,8 @@ export function duplicateItem(project:Project,kind:'clips'|'layers'|'texts'|'aud
   }
   return {...project,[kind]:[...project[kind],{...item,id:uid(),start:item.start+item.duration}]};
 }
-export function assertOwner(project:Project,owner:Owner){if(project.version!==1||project.contentType!=='moment'||project.owner.accountId!==owner.accountId||project.owner.entityId!==owner.entityId)throw Error('This draft belongs to another account or is not supported.');}
+export function canOpenProject(project:Project,owner:Owner){return project.version===1&&(project.contentType==='moment'||project.contentType==='scene')&&project.owner.accountId===owner.accountId&&project.owner.entityId===owner.entityId;}
+export function assertOwner(project:Project,owner:Owner){if(!canOpenProject(project,owner))throw Error('This draft belongs to another account or is not supported.');}
 export function duration(project:Project){return Math.max(0,...[...project.clips,...project.layers,...project.texts,...project.audio].map(item=>item.start+item.duration));}
 export function exportFrameRate(project:Project):30|60 {const used=new Set([...project.clips,...project.layers].map(item=>item.assetId));return project.assets.some(asset=>used.has(asset.id)&&asset.kind==='video'&&Number.isFinite(asset.fps)&&(asset.fps??0)>=59.5)?60:30;}
 // Native _madeFrom: the viewer holds a photo Moment on its first frame.

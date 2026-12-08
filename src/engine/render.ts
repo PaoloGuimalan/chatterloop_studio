@@ -1,5 +1,5 @@
 import type {FFmpeg} from '@ffmpeg/ffmpeg';
-import type {Project,Asset} from '../editor/model';
+import {contentLabel,type Project,type Asset} from '../editor/model';
 import {renderPlan,type RenderOptions} from './plan';
 import {textFiles,posterFromVideo} from './media';
 import {videoMetadata} from './probe';
@@ -40,7 +40,7 @@ export async function probeMedia(asset:Asset,base:string,onState?:(label:string)
   try{onState?.('Reading video details…');source=await withDeadline(openSource(ffmpeg,name,asset.file),30000,'The video file could not be opened. Please retry.',cancelRender);const code=await withDeadline(ffmpeg.ffprobe(['-v','error','-show_entries','stream=codec_type,avg_frame_rate,r_frame_rate','-of','json',source.path,'-o',out],20000),30000,'Video inspection took too long. Try another video or retry.',cancelRender);const data=await ffmpeg.readFile(out,'utf8');return videoMetadata(String(data),code);}finally{try{await source?.close();if(ffmpeg.loaded)await ffmpeg.deleteFile(out);}catch{}}
 }
 export interface RenderedEdit {video:Blob;poster:Blob|null;width:number;height:number}
-export async function render(project:Project,options:{edge:720|1080;publish:boolean;preparePoster?:boolean;bitrateScale?:number;handle:string;base:string;signal?:AbortSignal;onProgress:(progress:number,label:string)=>void;onMetadata?:(assets:Asset[])=>void}):Promise<RenderedEdit>{
+export async function render(project:Project,options:Omit<RenderOptions,'textFiles'|'threads'>&{preparePoster?:boolean;handle:string;base:string;signal?:AbortSignal;onProgress:(progress:number,label:string)=>void;onMetadata?:(assets:Asset[])=>void}):Promise<RenderedEdit>{
   const ffmpeg=await loadEngine(options.base,label=>options.onProgress(0,label));
   try{return await renderJob(ffmpeg,project,options);}
   catch(error){
@@ -85,12 +85,13 @@ async function renderJob(ffmpeg:FFmpeg,project:Project,options:Parameters<typeof
     const result=await ffmpeg.exec(plan.args.map(arg=>paths.get(arg)??arg));encoding=false;if(result!==0)throw Error([...logs].reverse().find(line=>/Error|Invalid|not found|No such/i.test(line))||'The edit could not be rendered.');
     const data=await ffmpeg.readFile('output.mp4');if(typeof data==='string')throw Error('The rendered video is unavailable.');
     const video=new Blob([new Uint8Array(data).buffer],{type:'video/mp4'});
-    if(options.publish&&video.size>100*1024*1024){
-      if(options.bitrateScale)throw Error('This Moment could not fit the upload limit. Try 720p or shorten the edit.');
-      releaseEngine(ffmpeg);options.onProgress(0,'Optimizing your Moment for sharing…');return render(project,{...options,bitrateScale:.6});
+    const label=contentLabel(project.contentType);
+    if(plan.maxBytes!==undefined&&video.size>plan.maxBytes){
+      if(options.bitrateScale)throw Error(`This ${label} could not fit the upload limit. Try 720p or shorten the edit.`);
+      releaseEngine(ffmpeg);options.onProgress(0,`Optimizing your ${label} for sharing…`);return render(project,{...options,bitrateScale:.6});
     }
     if(!options.publish||options.preparePoster===false){options.onProgress(1,'Ready');return{video,poster:null,width:plan.width,height:plan.height};}
-    options.onProgress(.99,'Preparing the Moment poster…');
+    options.onProgress(.99,`Preparing the ${label} poster…`);
     // The shipped WASM MJPEG encoder can trap on full-HD frames. Decode the
     // actual finished edit with the browser after releasing the WASM heap.
     releaseEngine(ffmpeg);

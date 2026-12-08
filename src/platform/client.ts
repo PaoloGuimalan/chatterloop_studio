@@ -1,4 +1,5 @@
 import {decodePayload,nonce,signBody} from './protocol';
+import type {TaggedEntity} from '../editor/model';
 export interface Session {accountId:string;entityId:string;name:string;handle:string;canPublish:boolean;token:string;device:string;preview?:boolean}
 export interface Config {hash:string;apiBase:string}
 export class AuthenticationError extends Error {}
@@ -28,6 +29,28 @@ export function createClient(settings:Config,identity:{token:string;device:strin
     const user=decodePayload(response.result.usertoken),claims=decodePayload(identity.token);
     return{accountId:String(claims.userID),entityId:current.id,name:current.name||user.fullname?.firstName||user.userID||'Your account',handle:current.slug||user.userID||'',canPublish:true,...identity};
   }
-  return{request,session,sign:(value:Record<string,unknown>)=>signBody(value,settings.hash)};
+  async function requestUserService(path:string,signal?:AbortSignal){
+    const snapshot=credentials();
+    if(snapshot.token!==identity.token||snapshot.device!==identity.device)throw new AuthenticationError('Your acting account changed.');
+    const base=settings.apiBase.replace(/\/$/,'').replace(/\/rt$/,'/us');
+    const timer=AbortSignal.timeout(30000);
+    const response=await fetch(`${base}${path}`,{mode:'cors',credentials:'omit',headers:{'x-access-token':identity.token},signal:signal?AbortSignal.any([signal,timer]):timer});
+    if(response.status===401)throw new AuthenticationError('Please sign in again.');
+    if(!response.ok)throw Error('Request failed. Please try again.');
+    return response.json();
+  }
+  async function community(entityId:string,signal?:AbortSignal){
+    const {result}=await requestUserService(`/api/realm/communities/${encodeURIComponent(entityId)}`,signal);
+    if(result?.entity_id!==entityId)throw Error('This community could not be opened.');
+    return result as {entity_id:string;name:string;is_member:boolean;capabilities?:{can_submit_posts?:boolean}};
+  }
+  async function searchTaggableEntities(term:string,communityId?:string,signal?:AbortSignal):Promise<TaggedEntity[]>{
+    const params=new URLSearchParams({page:'1',page_size:'15',types:'user,realm,bot',realm_types:'page'});
+    if(communityId)params.set('community_entity_id',communityId);
+    const {results}=await requestUserService(`/api/entity/search/${encodeURIComponent(term)}/?${params}`,signal);
+    return Array.isArray(results)?results.filter((item):item is TaggedEntity=>
+      typeof item?.entity_id==='string'&&typeof item?.display_name==='string'):[];
+  }
+  return{request,session,community,searchTaggableEntities,sign:(value:Record<string,unknown>)=>signBody(value,settings.hash)};
 }
 export type Client=ReturnType<typeof createClient>;
